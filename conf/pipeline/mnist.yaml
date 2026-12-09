@@ -1,0 +1,18 @@
+# @package _global_
+pipeline:
+  name: mnist
+  steps:
+    - {name: raw,      fn: src.pipelines.mnist.raw,      inputs: [],                      outputs: [raw]}
+    - {name: clean,    fn: src.pipelines.mnist.clean,    inputs: [raw],                   outputs: [clean]}
+    - {name: join,     fn: src.pipelines.mnist.join,     inputs: [clean],                 outputs: [features]}
+    - {name: patchify, fn: src.pipelines.mnist.patchify, inputs: [features],              outputs: [patches]}
+    - {name: split,    fn: src.pipelines.mnist.split,    inputs: [patches],               outputs: [train_set, val_set, test_set]}
+    - {name: train,    fn: src.pipelines.mnist.train,    inputs: [train_set, val_set],    outputs: [model]}
+    - {name: test,     fn: src.pipelines.mnist.test,     inputs: [model, test_set],       outputs: [metrics]}
+    - {name: output,   fn: src.pipelines.mnist.output,   inputs: [model, metrics],        outputs: [report]}
+subset: 5000
+patch: 7
+epochs: 2
+batch_size: 128
+lr: 0.001
+split: [0.7, 0.15, 0.15]

@@ -1,0 +1,7 @@
+name: dlprov
+dir: dlprovdir
+db: dataflow_analyzer
+user: monetdb
+pw: monetdb
+host: 127.0.0.1
+port: 15000

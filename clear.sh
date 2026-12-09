@@ -1,0 +1,17 @@
+rm -rf .aim
+rm -rf clearmldir
+rm -rf dlprovdir
+rm -rf dvclivedir
+rm -rf flowceptdir
+rm -rf mlruns
+rm -rf multirun
+rm -rf neptune
+rm -rf outputs
+rm -rf prov
+rm -rf provbench
+rm -rf results
+rm -rf sacred_runs
+rm -rf dvc.yaml
+rm -rf .zenml_gen
+rm -rf zenml_gen
+rm -rf sacred_runs

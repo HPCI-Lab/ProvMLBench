@@ -1,0 +1,4 @@
+name: wandb
+mode: online
+dir: provbench
+project: provbench

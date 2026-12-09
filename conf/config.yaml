@@ -1,0 +1,11 @@
+defaults:
+  - tracker: none #[none, mlflow, wandb, clearml, aim, dvclite, neptune, flowcept, dlprov, zenml, yprov4ml, sacred]
+  - pipeline: mnist   # mnist | synthetic | your own (conf/pipeline/*.yaml)
+  - _self_
+clear: true             # run clear_script before every job
+clear_script: clear.sh
+offline: true   # true = force all tools to local-only storage
+resume: false   # true = skip runs whose config already has a saved result in results_done/
+seed: 0
+data_dir: ${hydra:runtime.cwd}/data
+results_dir: ${hydra:runtime.cwd}/results

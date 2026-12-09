@@ -1,0 +1,9 @@
+# @package _global_
+pipeline:
+  name: synthetic
+  builder: src.pipelines.synthetic.build
+  n_steps: 50        # 20-100+
+  fanin: 3           # max inputs per step
+  work_ms: 5         # simulated compute per step
+  size: 1000         # artifact size (floats)
+  metric_every: 5    # log a metric every k steps
