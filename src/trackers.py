@@ -17,6 +17,8 @@ def _cfg_dir(c, attr: str, default: str) -> str:
 
 class Base:
     offline = False   # set by make()
+    exported = False   # True if an export step (e.g. mlflow2prov) ran
+    def export(self): pass   # optional post-run export, timed separately as export_s
     edges_source = "lib"   # "lib" = graph read back from the tool; else why it could not be
     def __init__(self, c): self.c = c
     def start(self, cfg): pass
@@ -52,6 +54,11 @@ class MLflow(Base):
             n, t = x.info.run_name, x.data.tags
             out |= {(i, n) for i in t["inputs"].split(",") if i} | {(n, o) for o in t["outputs"].split(",") if o}
         return out
+    def export(self):   # optional: MLflow2PROV -> PROV-JSON (tracker.mlflow2prov.enabled=true)
+        m = getattr(self.c, "mlflow2prov", None)
+        if m and m.enabled:
+            from src import mlflow2prov
+            self.exported = mlflow2prov.run(m.cmd, Path(m.repo).resolve(), str(self.c.uri), Path(m.out).resolve())
     def tracker_paths(self) -> list[Path]:
         paths = super().tracker_paths()
         uri = getattr(self.c, "uri", None)
@@ -64,6 +71,8 @@ class MLflow(Base):
             elif str(uri).startswith("sqlite:///"):
                 db_path = Path(str(uri).removeprefix("sqlite:///"))
                 paths.append(db_path.parent if db_path.suffix else db_path)
+        m = getattr(self.c, "mlflow2prov", None)
+        if m and m.enabled: paths.append(Path(m.out).resolve().parent)
         return paths
 
 class WandB(Base):  # one W&B run per step; lineage = artifact use/log, read back from the runs' local datastore
@@ -223,7 +232,7 @@ class YProv4ML(Base):  # lineage via is_input_to/is_output_to on artifacts; read
             f = Path(self.d) / f"{a}.txt"; f.parent.mkdir(parents=True, exist_ok=True); f.write_text(a)
             self.y.log_artifact(a, str(f), **kw)
     def metric(self, k, v, step=None): self.y.log_metric(k, v, step=step or 0)
-    def end(self): self.y.end_run(create_graph=False, create_svg=False)
+    def end(self): self.y.end_run(create_graph=True, create_svg=True, crate_ro_crate=bool(getattr(self.c, "export_ro_crate", False)))
     def edges(self):
         out = set()
         for f in Path(self.d).rglob("prov_*.json"):
@@ -256,7 +265,13 @@ class ClearML(Base):  # lineage stored as task user-properties (in_<step>/out_<s
     def edges(self):
         out = set()
         try:
-            for k, v in self.t.get_user_properties(value_only=True).items():
+            if getattr(self.t, "_offline_mode", False):   # offline: no server to query; read the persisted offline session
+                import json
+                props = json.load(open(self.t.get_offline_mode_folder() / "task.json")).get("hyperparams", {}).get("properties", {})
+                props = {k: (v.get("value") if isinstance(v, dict) else v) for k, v in props.items()}
+            else:
+                props = self.t.get_user_properties(value_only=True)
+            for k, v in props.items():
                 if k.startswith("in_"): out |= {(a, k[3:]) for a in str(v).split(",") if a}
                 elif k.startswith("out_"): out |= {(k[4:], a) for a in str(v).split(",") if a}
         except Exception as e: warnings.warn(f"ClearML [edges] failed with {e}")
@@ -309,7 +324,7 @@ class Aim(Base):
         )
 
 
-class DVCLite(Base):  # dvclive for params/metrics + stages (deps/outs) in dvc.yaml format for lineage
+class DVCLive(Base):  # dvclive for params/metrics + stages (deps/outs) in dvc.yaml format for lineage
     def tracker_paths(self) -> list[Path]:
         return [Path(_cfg_dir(self.c, "dir", "dvclivedir"))]
     def start(self, cfg):
@@ -509,7 +524,7 @@ class NotImpl(Base):
     def start(self, cfg): raise NotImplementedError(self.c.name + " needs a native runner")
 
 REG = {"none": NoneT, "mlflow": MLflow, "wandb": WandB, "flowcept": Flowcept, "yprov4ml": YProv4ML,
-       "clearml": ClearML, "aim": Aim, "dvclite": DVCLite, "sacred": Sacred, "neptune": Neptune,
+       "clearml": ClearML, "aim": Aim, "dvclive": DVCLive, "sacred": Sacred, "neptune": Neptune,
        "dlprov": DLProv, "zenml": ZenML}
 def make(c, offline=False):
     """offline=True forces every tool to local-only storage (no network / no remote server)."""
@@ -531,7 +546,7 @@ CAPS = {
     "wandb":    dict(streams_online=True,      w3c_prov=False,     ro_crate=False, openlineage=False),
     "clearml":  dict(streams_online=True,      w3c_prov=False,     ro_crate=False, openlineage=False),
     "aim":      dict(streams_online=True,      w3c_prov=False,     ro_crate=False, openlineage=False),
-    "dvclite":  dict(streams_online="partial", w3c_prov=False,     ro_crate=False, openlineage=False),  # dvclive -> DVC Studio
+    "dvclive":  dict(streams_online="partial", w3c_prov=False,     ro_crate=False, openlineage=False),  # dvclive -> DVC Studio
     "neptune":  dict(streams_online=True,      w3c_prov=False,     ro_crate=False, openlineage=False),
     "flowcept": dict(streams_online=True,      w3c_prov="partial", ro_crate=False, openlineage=False),  # MQ streaming, PROV-compatible schema
     "yprov4ml": dict(streams_online=False,     w3c_prov=True,      ro_crate=True,  openlineage=False),  # PROV-JSON, optional RO-Crate
@@ -541,6 +556,6 @@ CAPS = {
 }
 
 # SDK module imported (timed separately as cold-start import cost before start())
-IMPORTS = {"mlflow": "mlflow", "wandb": "wandb", "clearml": "clearml", "aim": "aim", "dvclite": "dvclive",
+IMPORTS = {"mlflow": "mlflow", "wandb": "wandb", "clearml": "clearml", "aim": "aim", "dvclive": "dvclive",
            "neptune": "neptune", "flowcept": "flowcept", "yprov4ml": "yprov4ml", "sacred": "sacred",
            "zenml": "zenml", "dlprov": "dfa_lib_python"}

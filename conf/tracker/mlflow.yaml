@@ -1,3 +1,8 @@
 name: mlflow
 uri: file:${hydra:runtime.cwd}/mlruns
 dir: ${hydra:runtime.cwd}/mlruns
+mlflow2prov:            # optional PROV export after the run (see README_compliance.md)
+  enabled: true
+  cmd: .m2p/bin/mlflow2prov   # created by ./setup.sh --m2p (its own py3.11 env, mlflow 2.5.0)
+  repo: .git            # git repository of the ML project
+  out: mlflow2prov_out/mlflow2prov

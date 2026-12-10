@@ -51,7 +51,37 @@ def bars(g, x, m, ylabel, path, col):
         a.bar([i + k * w - .4 + w / 2 for i in range(len(xs))], h[m], w, color=col[t], label=t)
     a.set_xticks(range(len(xs))); a.set_xticklabels([f"{v:g}" for v in xs]); _fmt(a, g, x, ylabel, False, legend=True); save(fig, path)
 
+def bars_by_tool(g, m, ylabel, path, col, log_y=False):
+    """One bar per tracker: mean of m over everything in g."""
+    avg = g.groupby("tracker")[m].mean().sort_values()
+    fig, a = plt.subplots(figsize=(7, 4.5))
+    a.bar(range(len(avg)), avg.values, color=[col[t] for t in avg.index])
+    a.set_xticks(range(len(avg))); a.set_xticklabels(avg.index, rotation=45, ha="right")
+    a.set(xlabel="Tool", ylabel=ylabel); a.grid(alpha=.3, axis="y")
+    if log_y: a.set_yscale("log")
+    save(fig, path)
+
 def _fmt(a, g, x, ylabel, log_y, legend=True):
     a.set(xlabel=x[2:], ylabel=ylabel); a.grid(alpha=.3, axis="y")
+    if log_y: a.set_yscale("log")
+    a.legend(fontsize=7, ncol=2, frameon=False)
+
+
+def line(g, x, m, ylabel, path, col, log_y=False, xlabel=None):
+    fig, a = plt.subplots(figsize=(7, 4.5))
+    for t, h in g.groupby("tracker"):
+        h = h.sort_values(x); a.plot(h[x], h[m], "o-", color=col[t], label=t, ms=4)
+    _fmt(a, g, x, ylabel, log_y, xlabel=xlabel); save(fig, path)
+
+def bars(g, x, m, ylabel, path, col, log_y=False, xlabel=None):
+    fig, a = plt.subplots(figsize=(9, 4.5)); xs = sorted(g[x].unique()); ts = sorted(g.tracker.unique()); w = .8 / len(ts)
+    for k, t in enumerate(ts):
+        h = g[g.tracker == t].set_index(x).reindex(xs)
+        a.bar([i + k * w - .4 + w / 2 for i in range(len(xs))], h[m], w, color=col[t], label=t)
+    a.set_xticks(range(len(xs))); a.set_xticklabels([f"{v:g}" for v in xs])
+    _fmt(a, g, x, ylabel, log_y, xlabel=xlabel); save(fig, path)
+
+def _fmt(a, g, x, ylabel, log_y, legend=True, xlabel=None):
+    a.set(xlabel=xlabel or x[2:], ylabel=ylabel); a.grid(alpha=.3, axis="y")
     if log_y: a.set_yscale("log")
     a.legend(fontsize=7, ncol=2, frameon=False)

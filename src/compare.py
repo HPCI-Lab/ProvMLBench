@@ -4,7 +4,7 @@ Reads results_done/*.json (falls back to multirun/, outputs/). Always writes the
 import argparse, glob, json, os, pandas as pd
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--cols", help="comma-separated columns to show (identifier cols pipeline/offline/p_*/tracker are always kept)")
+ap.add_argument("--cols", default="pipeline,offline,streams_online,w3c_prov_declared,ro_crate_declared,openlineage_declared,w3c_prov,ro_crate,openlineage,compliance_files_scanned", help="comma-separated columns to show (identifier cols pipeline/offline/p_*/tracker are always kept)")
 ap.add_argument("--trackers"); ap.add_argument("--pipeline"); ap.add_argument("--offline")
 a = ap.parse_args()
 

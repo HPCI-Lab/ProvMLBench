@@ -121,6 +121,7 @@ def main(cfg: DictConfig):
     got = t.edges()
     q = time.perf_counter() - q0
 
+    x0 = pc(); t.export(); export_s = pc() - x0   # optional export step, not part of tracker overhead
     after_paths = resolve_tracker_paths(t, root)
     after_b = total_dsize(after_paths)
     storage_b = max(0, after_b - before_b)
@@ -140,7 +141,7 @@ def main(cfg: DictConfig):
         node_recall=len(matched_nodes) / len(truth_nodes),
         storage_b=storage_b,
         loc=len(inspect.getsource(type(t)).splitlines()),
-        report=a.get("report"), edges_source=getattr(t, "edges_source", "lib"),
+        report=a.get("report"), edges_source=getattr(t, "edges_source", "lib"), export_s=export_s, exported=bool(getattr(t, "exported", False)),
         pipeline=cfg.pipeline.name, offline=bool(cfg.offline), n_steps=len(sp),
     )
     caps = trackers.CAPS.get(cfg.tracker.name, {})   # static, declared

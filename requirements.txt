@@ -14,10 +14,10 @@ pymongo
 yprov4ml
 xarray
 dvclive
-neptunepymonetdb
 pyyaml
 zenml[local]
 sqlmodel==0.0.38
 pydantic<=2.12.5
 alembic<=1.15.2
 sqlalchemy_utils
+aim

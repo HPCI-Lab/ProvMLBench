@@ -1,2 +1,3 @@
 name: yprov4ml
 dir: prov
+export_ro_crate: false   # true = also write an RO-Crate (needed to detect RO-Crate output)

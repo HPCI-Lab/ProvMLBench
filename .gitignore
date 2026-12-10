@@ -1,5 +1,6 @@
 results
 results_done
+results_done_old
 .aim
 clearmldir
 dlprovdir
@@ -23,3 +24,12 @@ data
 .provenance_env
 plots
 .DS_Store
+
+compliance_detected*
+mlflow2prov
+mlflow2prov_out
+
+*.lock
+.m2p
+.m2p_src
+.venv

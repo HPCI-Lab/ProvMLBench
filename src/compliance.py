@@ -45,8 +45,9 @@ def _crate(d):  # RO-Crate: context + root Dataset "./" + metadata descriptor
     desc = any(str(x.get("@id", "")).startswith("ro-crate-metadata") and x.get("about") for x in n)
     return 2 if root and desc else 1
 
-def check(paths, limit=3000):
-    best, n = dict(w3c_prov=0, ro_crate=0, openlineage=0), 0
+def scan(paths, limit=3000):
+    """-> ({standard: {"value": True|"partial"|False, "file": best evidence file}}, n_files_scanned)"""
+    best, n = {k: (0, None) for k in ("w3c_prov", "ro_crate", "openlineage")}, 0
     for p in map(Path, paths):
         if not p.exists(): continue
         for f in ([p] if p.is_file() else p.rglob("*")):
@@ -54,7 +55,11 @@ def check(paths, limit=3000):
             n += 1
             if n > limit: break
             for d in _docs(f):
-                best["w3c_prov"] = max(best["w3c_prov"], _prov(d))
-                best["openlineage"] = max(best["openlineage"], _ol(d))
-                if f.name.startswith("ro-crate-metadata"): best["ro_crate"] = max(best["ro_crate"], _crate(d))
-    return {**{k: {2: True, 1: "partial", 0: False}[v] for k, v in best.items()}, "compliance_files_scanned": n}
+                c = _crate(d)
+                for k, sc in (("w3c_prov", _prov(d)), ("openlineage", _ol(d)), ("ro_crate", c if c == 2 or f.name.startswith("ro-crate-metadata") else 0)):
+                    if sc > best[k][0]: best[k] = (sc, str(f))
+    return {k: {"value": {2: True, 1: "partial", 0: False}[v[0]], "file": v[1]} for k, v in best.items()}, n
+
+def check(paths, limit=3000):
+    r, n = scan(paths, limit)
+    return {**{k: v["value"] for k, v in r.items()}, "compliance_files_scanned": n}

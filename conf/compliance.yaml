@@ -1,0 +1,19 @@
+# Compliance-only mode (no pipeline is run):  python check_compliance.py [overrides]
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+hydra:
+  run: {dir: .}
+  output_subdir: null
+paths: []             # extra files/dirs to scan, e.g. paths=[prov,my/ro-crate-metadata.json]   (reported as tool "paths")
+tools: []             # scan these tools' output dirs (from conf/tracker/<name>.yaml), e.g. tools=[mlflow,yprov4ml]
+from_results: true    # also take detections already stored in results_done/ or multirun/ results.json (best across runs)
+limit: 3000           # max files scanned per target
+out: compliance_detected   # writes <out>.md / .csv / .json
+manual: {}            # manual entries for tools whose output is not on disk, e.g. {dlprov: {w3c_prov: true}}
+mlflow2prov:        # run MLflow2PROV on the mlflow store -> row "mlflow+mlflow2prov" (null = use conf/tracker/mlflow.yaml)
+  enabled: true
+  cmd: null
+  repo: null
+  out: null

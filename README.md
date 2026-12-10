@@ -6,18 +6,29 @@ Ground truth lineage = `src/steps.IO`.
 
 ## Setup
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+./setup.sh --m2p   # optionally MLflow2PROV (.m2p) and the DLProv client
+uv run python main.py tracker=mlflow pipeline=synthetic pipeline.n_steps=5
+uv run python check_compliance.py tools=[mlflow] mlflow2prov.enabled=true from_results=false
+```
+
+For MLFlow2Prov: 
+```bash
+git clone --depth 1 https://github.com/mariusschlegel/mlflow2prov .m2p_src
+uv venv .m2p --python 3.11          # uv downloads Python 3.11 itself, so pyenv isn't needed
+uv pip install --python .m2p/bin/python ./.m2p_src   # replaces `poetry install`
+SP=$(.m2p/bin/python -c "import sysconfig;print(sysconfig.get_paths()['purelib'])")
+patch -N $SP/mlflow/utils/search_utils.py < .m2p_src/patches/mlflow-2.5.0-search_utils.patch
+patch -N $SP/mlflow/store/model_registry/sqlalchemy_store.py < .m2p_src/patches/mlflow-2.5.0-sqlalchemy_store.patch
 ```
 
 ## Run
 ```bash
-python main.py                          # baseline (tracker=none) -- run first
-python main.py tracker=mlflow
-python main.py tracker=wandb            # offline by default
-python main.py -m tracker=none,mlflow,wandb   # all at once
-python main.py subset=1000 epochs=1     # override any config
-python src/compare.py                       # table with deltas vs baseline
+uv run python main.py                          # baseline (tracker=none) -- run first
+uv run python main.py tracker=mlflow
+uv run python main.py tracker=wandb            # offline by default
+uv run python main.py -m tracker=none,mlflow,wandb   # all at once
+uv run python main.py subset=1000 epochs=1     # override any config
+uv run python src/compare.py                       # table with deltas vs baseline
 ```
 
 ## Add a tool
