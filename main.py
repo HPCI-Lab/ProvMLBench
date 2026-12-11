@@ -9,6 +9,8 @@ import subprocess, warnings, sys
 from hydra.types import RunMode
 import inspect
 from src import pipelines, trackers, compliance
+from src.cpu import CpuMeter
+from src.fidelity import score_edges
 
 def dsize(p):
     path = Path(p)
@@ -88,14 +90,23 @@ def main(cfg: DictConfig):
     t = trackers.make(cfg.tracker, bool(cfg.offline))
     target_paths = resolve_tracker_paths(t, root)
 
+    meter = CpuMeter()                                   # create before the first import of the tracker SDK
+    
     pc = time.perf_counter
-    # cold start, split: SDK import (cold, once) vs tracker init (start())
     before_b = total_dsize(target_paths)
     t0 = pc()
-    mod = trackers.IMPORTS.get(cfg.tracker.name)
-    if mod: importlib.import_module(mod)
+    with meter.phase("import"):                       # your existing timed import
+        # cold start, split: SDK import (cold, once) vs tracker init (start())
+        mod = trackers.IMPORTS.get(cfg.tracker.name)
+        if mod: 
+            importlib.import_module(mod)
     import_s = pc() - t0
-    c0 = pc(); t.start(cfg); start_s = pc() - c0
+
+    c0 = pc()
+    with meter.phase("start"):  
+        t.start(cfg); 
+    start_s = pc() - c0
+
     # steady state: time only the tracker calls made during the pipeline
     st_t, m_t = [], []
     def timed(f, acc):
@@ -106,19 +117,26 @@ def main(cfg: DictConfig):
     loop0 = pc()
 
     a, truth, sp = {}, set(), pipelines.get_steps(cfg)
-    for st in sp:
-        s, i, o = st["name"], st["inputs"], st["outputs"]
-        a.update(hydra.utils.get_method(st["fn"])(cfg, {k: a[k] for k in i}, t, st))
-        t.step(s, i, o)
-        truth |= {(x, s) for x in i} | {(s, y) for y in o}
+
+    with meter.phase("step"):  
+        for st in sp:
+            s, i, o = st["name"], st["inputs"], st["outputs"]
+            a.update(hydra.utils.get_method(st["fn"])(cfg, {k: a[k] for k in i}, t, st))
+            with meter.paused(): 
+                t.step(s, i, o)
+            truth |= {(x, s) for x in i} | {(s, y) for y in o}
 
     loop_s = pc() - loop0
-    e0 = pc(); t.end(); end_s = pc() - e0
+    e0 = pc()
+    with meter.phase("end"):    
+        t.end()
+    end_s = pc() - e0
     wall = pc() - t0
     step_s = sum(st_t) + sum(m_t)
 
     q0 = time.perf_counter()
-    got = t.edges()
+    with meter.phase("query"):  
+        got = t.edges()
     q = time.perf_counter() - q0
 
     x0 = pc(); t.export(); export_s = pc() - x0   # optional export step, not part of tracker overhead
@@ -148,6 +166,7 @@ def main(cfg: DictConfig):
     res.update({(k if k == "streams_online" else k + "_declared"): v for k, v in caps.items()})
     res.update({f"p_{k}": v for k, v in OmegaConf.to_container(cfg.pipeline).items() if k not in ("steps", "builder", "name")})
     res.update(compliance.check(after_paths))         # measured from the files the tool wrote
+    res.update(meter.report())                           # cpu_*_s, cpu_s, cpu_child_s, cpu_util, rss_peak_b
     out.mkdir(parents=True, exist_ok=True)   # one results.json per job, in its own Hydra dir (never overwritten)
     res["job_dir"] = str(out)
     (out / "results.json").write_text(json.dumps(res, indent=1, default=str))

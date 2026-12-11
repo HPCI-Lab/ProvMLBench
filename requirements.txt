@@ -21,3 +21,4 @@ pydantic<=2.12.5
 alembic<=1.15.2
 sqlalchemy_utils
 aim
+frogml

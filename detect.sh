@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a tiny pipeline per tool, then fill the detected table.  usage: [TRACKERS=a,b] [OFFLINE=true] [M2P_CMD=/path/to/mlflow2prov] ./detect.sh
 set -e
-T=${TRACKERS:-mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred} #dlprov
+T=${TRACKERS:-jfrogml,pachyderm,flyte,polyaxon} #dlprov
 [ -f clear.sh ] && bash clear.sh
 for t in ${T//,/ }; do
   X=""; [ "$t" = yprov4ml ] && X="tracker.export_ro_crate=true"

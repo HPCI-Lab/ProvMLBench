@@ -1,0 +1,6 @@
+name: jfrogml
+dir: outputs/jfrogml_data
+project: provbench
+model_id: provbench_model
+url: null
+access_token: null

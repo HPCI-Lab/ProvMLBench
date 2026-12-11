@@ -38,35 +38,6 @@ def groups(df, P, x):
     gs = [g for _, g in (df.groupby(others) if others else [(0, df)]) if g[x].nunique() >= 3]
     for i, g in enumerate(gs): yield ("" if len(gs) == 1 else f"_{i}"), g
 
-def line(g, x, m, ylabel, path, col, log_y=False):
-    fig, a = plt.subplots(figsize=(7, 4.5))
-    for t, h in g.groupby("tracker"):
-        h = h.sort_values(x); a.plot(h[x], h[m], "o-", color=col[t], label=t, ms=4)
-    _fmt(a, g, x, ylabel, log_y); save(fig, path)
-
-def bars(g, x, m, ylabel, path, col):
-    fig, a = plt.subplots(figsize=(9, 4.5)); xs = sorted(g[x].unique()); ts = sorted(g.tracker.unique()); w = .8 / len(ts)
-    for k, t in enumerate(ts):
-        h = g[g.tracker == t].set_index(x).reindex(xs)
-        a.bar([i + k * w - .4 + w / 2 for i in range(len(xs))], h[m], w, color=col[t], label=t)
-    a.set_xticks(range(len(xs))); a.set_xticklabels([f"{v:g}" for v in xs]); _fmt(a, g, x, ylabel, False, legend=True); save(fig, path)
-
-def bars_by_tool(g, m, ylabel, path, col, log_y=False):
-    """One bar per tracker: mean of m over everything in g."""
-    avg = g.groupby("tracker")[m].mean().sort_values()
-    fig, a = plt.subplots(figsize=(7, 4.5))
-    a.bar(range(len(avg)), avg.values, color=[col[t] for t in avg.index])
-    a.set_xticks(range(len(avg))); a.set_xticklabels(avg.index, rotation=45, ha="right")
-    a.set(xlabel="Tool", ylabel=ylabel); a.grid(alpha=.3, axis="y")
-    if log_y: a.set_yscale("log")
-    save(fig, path)
-
-def _fmt(a, g, x, ylabel, log_y, legend=True):
-    a.set(xlabel=x[2:], ylabel=ylabel); a.grid(alpha=.3, axis="y")
-    if log_y: a.set_yscale("log")
-    a.legend(fontsize=7, ncol=2, frameon=False)
-
-
 def line(g, x, m, ylabel, path, col, log_y=False, xlabel=None):
     fig, a = plt.subplots(figsize=(7, 4.5))
     for t, h in g.groupby("tracker"):
@@ -82,6 +53,48 @@ def bars(g, x, m, ylabel, path, col, log_y=False, xlabel=None):
     _fmt(a, g, x, ylabel, log_y, xlabel=xlabel); save(fig, path)
 
 def _fmt(a, g, x, ylabel, log_y, legend=True, xlabel=None):
-    a.set(xlabel=xlabel or x[2:], ylabel=ylabel); a.grid(alpha=.3, axis="y")
+    if xlabel is None: xlabel = x[2:]
+    a.set(xlabel=xlabel, ylabel=ylabel); a.grid(alpha=.3, axis="y")
     if log_y: a.set_yscale("log")
     a.legend(fontsize=7, ncol=2, frameon=False)
+
+
+def bars_by_tool(g, m, ylabel, path, col, log_y=False):
+    """One bar per tracker: mean of m over everything in g."""
+    avg = g.groupby("tracker")[m].mean().sort_values()
+    fig, a = plt.subplots(figsize=(7, 4.5))
+    a.bar(range(len(avg)), avg.values, color=[col[t] for t in avg.index])
+    a.set_xticks(range(len(avg))); a.set_xticklabels(avg.index, rotation=45, ha="right")
+    a.set(xlabel="Tool", ylabel=ylabel); a.grid(alpha=.3, axis="y")
+    if log_y: a.set_yscale("log")
+    save(fig, path)
+
+
+def boxplot_by_tool(g, m, ylabel, path, col, log_y=False):
+    """One box per tracker showing distribution of m across rows in g."""
+    order = (
+        g.groupby("tracker")[m]
+        .median()
+        .sort_values()
+        .index
+        .tolist()
+    )
+    data = [g.loc[g["tracker"] == t, m].dropna().to_numpy() for t in order]
+    fig, a = plt.subplots(figsize=(7.5, 4.5))
+    bp = a.boxplot(
+        data,
+        tick_labels=order,
+        patch_artist=True,
+        medianprops={"color": "black", "linewidth": 1.4},
+    )
+    for patch, t in zip(bp["boxes"], order):
+        patch.set_facecolor(col[t])
+        patch.set_alpha(0.85)
+    a.tick_params(axis="x", rotation=45)
+    for lbl in a.get_xticklabels():
+        lbl.set_ha("right")
+    a.set(xlabel="Tool", ylabel=ylabel)
+    a.grid(alpha=0.3, axis="y")
+    if log_y:
+        a.set_yscale("log")
+    save(fig, path)

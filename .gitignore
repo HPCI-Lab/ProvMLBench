@@ -1,6 +1,8 @@
 results
 results_done
 results_done_old
+results_fidelity
+
 .aim
 clearmldir
 dlprovdir

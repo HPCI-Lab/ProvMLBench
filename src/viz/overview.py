@@ -3,7 +3,13 @@ from .common import colors, save, plt
 def run(df, P, out):
     pc = [p for p in P if p.startswith("p_")]
     g = df.groupby(P).agg(n=("tracker", "nunique")).reset_index().sort_values("n", ascending=False)   # config covering most trackers
-    b = df.merge(g.iloc[[0]][P], on=P).sort_values("tracker"); col = colors(df); x = list(range(len(b)))
+    b = (
+        df.merge(g.iloc[[0]][P], on=P)
+        .assign(_is_none=lambda d: d["tracker"] != "none")
+        .sort_values(["_is_none", "tracker"])
+        .drop(columns="_is_none")
+    )
+    col = colors(df); x = list(range(len(b)))
     def fig(name, title, draw):
         f, a = plt.subplots(figsize=(8, 4.5)); draw(a)
         a.set_xticks(x); a.set_xticklabels(b.tracker, rotation=60, ha="right"); a.grid(alpha=.3, axis="y"); a.set_title(title, fontsize=10)

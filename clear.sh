@@ -18,4 +18,5 @@ rm -rf sacred_runs
 rm -rf .dvcignore
 rm -rf .dvc
 rm -rf mlflow2prov
-rm compliance_detected.*
+rm -rf compliance_detected.*
+rm -rf mlflow2prov_out

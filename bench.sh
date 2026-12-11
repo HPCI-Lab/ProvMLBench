@@ -3,7 +3,7 @@
 # `none` must stay in TRACKERS (baseline for deltas). clear.sh is run by main.py before every job.
 # RESUME=true (default): skips runs already saved in results_done/ (delete that dir or RESUME=false to rerun).
 set -e
-T=${TRACKERS:-aim} #dlprov, aim, 
+T=${TRACKERS:-chapman} #dlprov, mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred, jfrogml,pachyderm,flyte,polyaxon
 B="python main.py -m pipeline=synthetic tracker=$T offline=${OFFLINE:-true} resume=${RESUME:-true}"
 S=("$@"); [ ${#S[@]} -eq 0 ] && S=(1 2 3 4 5) #  
 for s in "${S[@]}"; do case $s in

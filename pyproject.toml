@@ -4,10 +4,30 @@ version = "0.1.0"
 description = "Benchmark of provenance/experiment-tracking tools"
 requires-python = ">=3.11,<3.12"
 dependencies = [
-    "hydra-core", "torch", "torchvision", "pandas", "numpy", "mlflow", "wandb", "clearml",
-    "passlib", "pymysql", "sacred", "flowcept", "pymongo", "yprov4ml", "xarray", "dvclive",
-    "pyyaml", "zenml[local]", "sqlmodel==0.0.38", "pydantic<=2.12.5", "alembic<=1.15.2",
-    "sqlalchemy_utils", "aim",
+    "hydra-core",
+    "torch",
+    "torchvision",
+    "pandas",
+    "numpy",
+    "mlflow",
+    "wandb",
+    "clearml",
+    "passlib",
+    "pymysql",
+    "sacred",
+    "flowcept",
+    "pymongo",
+    "yprov4ml",
+    "xarray",
+    "dvclive",
+    "pyyaml",
+    "zenml[local]",
+    "sqlmodel==0.0.38",
+    "pydantic<=2.12.5",
+    "alembic<=1.15.2",
+    "sqlalchemy_utils",
+    "aim",
+    "setuptools<81",
 ]
 
 [dependency-groups]
