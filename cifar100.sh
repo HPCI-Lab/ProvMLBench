@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# usage: [TRACKERS=none,mlflow,...] [OFFLINE=true] [RESUME=true] [OUT_DIR=results_cifar100] ./run_cifar100.sh
+# usage: [TRACKERS=none,mlflow,...] [OFFLINE=true] [RESUME=true] [OUT_DIR=results_cifar100] ./cifar100.sh
 # Runs `pipeline=cifar100` once per tracker (no multi-point parameter sweep) and saves outputs to `results_cifar100`.
 # `none` should stay in TRACKERS (baseline for deltas).
 set -e
 
-DEFAULT_TRACKERS="jfrogml,pachyderm,flyte,polyaxon" #none,chapman,mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred,
+DEFAULT_TRACKERS="none,chapman,mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred,jfrogml,pachyderm,flyte,polyaxon"
 T="${TRACKERS:-$DEFAULT_TRACKERS}"
 OFFLINE_VAL="${OFFLINE:-true}"
 RESUME_VAL="${RESUME:-true}"

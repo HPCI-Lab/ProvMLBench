@@ -1,24 +1,30 @@
+# Core environment (Python 3.11; the paper used 3.11.14). Versions pinned to Table 1 of the paper where the pip name is unambiguous.
 hydra-core
 torch
 torchvision
 pandas
 numpy
-mlflow
-wandb
-clearml
+pyyaml
+xarray
 passlib
 pymysql
-sacred
-flowcept
 pymongo
-yprov4ml
-xarray
-dvclive
-pyyaml
-zenml[local]
+setuptools<81            # some tools import pkg_resources
+aim==3.29.1
+clearml==2.4.0
+dvclive==3.49.1
+flowcept==1.0.3
+mlflow==3.18.1
+sacred==0.8.7
+wandb==0.31.3
+yprov4ml==4.0.2
+zenml[local]==0.99.0
+# ZenML 0.99 pins (newer sqlmodel/pydantic break its local DB creation)
 sqlmodel==0.0.38
 pydantic<=2.12.5
 alembic<=1.15.2
 sqlalchemy_utils
-aim
-frogml
+frogml                   # JFrogML (paper: 3.0.7) -- pin after checking `pip index versions frogml`
+flyte==2.17.0
+polyaxon==2.22.0
+pachyderm-sdk            # Pachyderm (paper: 7.6.0) -- pin after checking `pip index versions pachyderm-sdk`

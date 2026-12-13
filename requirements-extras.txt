@@ -1,0 +1,6 @@
+# Analysis / optional extras (installed by setup.sh after the core requirements)
+neptune
+pymonetdb
+matplotlib
+prov
+rocrate
