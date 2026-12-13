@@ -34,8 +34,10 @@ def run(df: pd.DataFrame, P: list[str], out):
         return
 
     col = colors(df)
-    synthetic = df[df.pipeline == "synthetic"] if "pipeline" in df.columns else df
+    synthetic = df[df.pipeline == "cifar100"] if "pipeline" in df.columns else df
+    # synthetic = df[df.pipeline == "synthetic"] if "pipeline" in df.columns else df
 
+    print(synthetic.columns)
     for tag, m, ylabel in metrics:
         # 1. Boxplot across all synthetic runs per tracker
         if not synthetic.empty and m in synthetic:

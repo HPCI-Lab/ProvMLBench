@@ -2,6 +2,7 @@ results
 results_done
 results_done_old
 results_fidelity
+results_cifar100
 
 .aim
 clearmldir
@@ -35,3 +36,5 @@ mlflow2prov_out
 .m2p
 .m2p_src
 .venv
+
+cifar100_analysis_out

@@ -8,8 +8,9 @@ T = ["wall_s", "import_s", "start_s", "step_s", "end_s", "storage_b"]
 
 def load(root="."):
     """results_done/ is the source of truth (survives clear.sh); falls back to multirun/outputs."""
-    fs = glob.glob(f"{root}/results_done/*.json") or \
-         glob.glob(f"{root}/multirun/**/results.json", recursive=True) + glob.glob(f"{root}/outputs/**/results.json", recursive=True)
+    # fs = glob.glob(f"{root}/results_done/*.json") or \
+    #      glob.glob(f"{root}/multirun/**/results.json", recursive=True) + glob.glob(f"{root}/outputs/**/results.json", recursive=True)
+    fs = glob.glob(f"{root}/results_cifar100/**/results.json")
     if not fs: raise SystemExit("no results found (results_done/, multirun/, outputs/)")
     df = pd.DataFrame([json.load(open(f)) for f in fs])
     for s in SWEEP:

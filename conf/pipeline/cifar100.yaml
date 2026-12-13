@@ -1,0 +1,22 @@
+# @package _global_
+pipeline:
+  name: cifar100
+  steps:
+    - {name: raw,                 fn: src.pipelines.cifar100.raw,                 inputs: [],                                 outputs: [raw_train, raw_test]}
+    - {name: validate_clean,      fn: src.pipelines.cifar100.validate_clean,      inputs: [raw_train, raw_test],            outputs: [clean_train, clean_test]}
+    - {name: image_stats,         fn: src.pipelines.cifar100.image_stats,         inputs: [clean_train],                      outputs: [train_meta]}
+    - {name: normalize,           fn: src.pipelines.cifar100.normalize,           inputs: [clean_train, clean_test],          outputs: [norm_train, norm_test, norm_stats]}
+    - {name: augment,             fn: src.pipelines.cifar100.augment,             inputs: [norm_train],                       outputs: [aug_train]}
+    - {name: join_features,       fn: src.pipelines.cifar100.join_features,       inputs: [aug_train, train_meta],            outputs: [joined_train]}
+    - {name: split,               fn: src.pipelines.cifar100.split,               inputs: [joined_train],                     outputs: [train_set, val_set]}
+    - {name: train,               fn: src.pipelines.cifar100.train,               inputs: [train_set, val_set],             outputs: [model]}
+    - {name: calibrate_threshold, fn: src.pipelines.cifar100.calibrate_threshold, inputs: [model, val_set],                 outputs: [calibration]}
+    - {name: test,                fn: src.pipelines.cifar100.test,                inputs: [model, norm_test],               outputs: [metrics, predictions]}
+    - {name: error_analysis,      fn: src.pipelines.cifar100.error_analysis,      inputs: [predictions],                      outputs: [error_summary]}
+    - {name: output,              fn: src.pipelines.cifar100.output,              inputs: [model, metrics, calibration, error_summary, norm_stats], outputs: [report]}
+subset: 100000
+val_split: 0.15
+epochs: 10
+batch_size: 128
+lr: 0.001
+seed: 42
