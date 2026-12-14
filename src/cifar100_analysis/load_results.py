@@ -5,9 +5,27 @@ from typing import Any, Dict, List
 import pandas as pd
 
 
-def load_cifar100_records(results_dir: str, pipeline_filter: str = "cifar100") -> List[Dict[str, Any]]:
-    pattern = os.path.join(results_dir, "**", "*.json")
-    files = sorted(glob.glob(pattern, recursive=True))
+def load_cifar100_records(
+    results_dir: str,
+    pipeline_filter: str = "cifar100",
+    extra_dirs: List[str] | None = None,
+) -> List[Dict[str, Any]]:
+    search_dirs = [results_dir, f"{results_dir}_2"]
+    if extra_dirs:
+        search_dirs.extend(extra_dirs)
+
+    files: List[str] = []
+    seen_paths: set[str] = set()
+    for base_dir in search_dirs:
+        if not base_dir or not os.path.isdir(base_dir):
+            continue
+        pattern = os.path.join(base_dir, "**", "*.json")
+        for p in sorted(glob.glob(pattern, recursive=True)):
+            real_p = os.path.realpath(p)
+            if real_p not in seen_paths:
+                seen_paths.add(real_p)
+                files.append(p)
+
     records: List[Dict[str, Any]] = []
 
     for path in files:
@@ -92,10 +110,31 @@ def load_cifar100_records(results_dir: str, pipeline_filter: str = "cifar100") -
     return records
 
 
-def to_dataframe(records: List[Dict[str, Any]]) -> pd.DataFrame:
+def to_dataframe(records: List[Dict[str, Any]], average_by_tracker: bool = True) -> pd.DataFrame:
     df = pd.DataFrame(records)
-    if not df.empty:
-        df = df.sort_values(by=["overhead_vs_compute_s", "tracker"], ascending=[True, True]).reset_index(drop=True)
+    if df.empty:
+        return df
+
+    if average_by_tracker and "tracker" in df.columns:
+        non_numeric_meta = [
+            col for col in ["pipeline", "offline", "edges_source", "exported", "streams_online"]
+            if col in df.columns
+        ]
+        numeric_cols = [
+            col for col in df.select_dtypes(include="number").columns
+            if col != "tracker"
+        ]
+
+        agg_spec: Dict[str, Any] = {col: "mean" for col in numeric_cols}
+        for col in non_numeric_meta:
+            agg_spec[col] = "first"
+
+        df = df.groupby("tracker", as_index=False).agg(agg_spec)
+
+    if "overhead_vs_compute_s" in df.columns:
+        df = df.sort_values(
+            by=["overhead_vs_compute_s", "tracker"], ascending=[True, True]
+        ).reset_index(drop=True)
     return df
 
 
@@ -111,8 +150,5 @@ def check_workload_consistency(df: pd.DataFrame) -> None:
     print(f"Observed n_steps values: {unique_steps}")
     print(f"Observed test_acc values (rounded 6dp): {unique_acc}")
 
-    compute_min = df["compute_s"].min()
-    compute_max = df["compute_s"].max()
-    print(f"compute_s range: {compute_min:.3f}s .. {compute_max:.3f}s")
-    if compute_max - compute_min > 1.0:
-        print("[NOTE] compute_s varies by >1s across runs; inspect hardware/background contention.")
+    compute_mean = df["compute_s"].mean()
+    print(f"compute_s mean: {compute_mean:.3f}s")

@@ -3,6 +3,7 @@ results_done
 results_done_old
 results_fidelity
 results_cifar100
+results_cifar100_2
 
 .aim
 clearmldir
