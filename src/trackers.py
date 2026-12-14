@@ -53,20 +53,22 @@ class NoneT(Base):
  
 class MLflow(Base):
     def start(self, cfg):
-        import os
-        import mlflow
- 
-        os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
-        self.m = mlflow
-        mlflow.set_tracking_uri(self.c.uri)
-        self.run = mlflow.start_run()
-        mlflow.log_dict(dict(cfg), "cfg.json")
+        import os, mlflow
+        from omegaconf import OmegaConf
+        os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")      # on by default since 3.2.0; offline benchmark
+        os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")       # only matters if uri=file:... (see compliance note)
+        self.m = mlflow; uri = str(self.c.uri); mlflow.set_tracking_uri(uri); eid = None
+        if uri.startswith("sqlite"):                                   # default backend; keep artifacts inside the tracked dir
+            d = Path(uri.removeprefix("sqlite:///")).parent; d.mkdir(parents=True, exist_ok=True)
+            e = mlflow.get_experiment_by_name("provmlbench")
+            eid = e.experiment_id if e else mlflow.create_experiment("provmlbench", artifact_location=(d / "artifacts").resolve().as_uri())
+        self.run = mlflow.start_run(experiment_id=eid)
+        mlflow.log_dict(OmegaConf.to_container(cfg, resolve=True), "cfg.json")
     def step(self, name, inputs, outputs):
         a = self._take_attrs(name)
         with self.m.start_run(run_name=name, nested=True):
-            tags = {"inputs": ",".join(inputs), "outputs": ",".join(outputs)}
-            if a: tags.update({f"attr.{k}": v for k, v in flat_attrs(a).items()})   # MLflow tags are str-only: types are lost natively
-            self.m.set_tags(tags)
+            self.m.set_tags({"inputs": ",".join(inputs), "outputs": ",".join(outputs)})
+            if a: self.m.log_params(flat_attrs(a))                     # params = MLflow's slot for step parameters (str-typed)
     def metric(self, k, v, step=None): self.m.log_metric(k, v, step=step)
     def end(self): self.m.end_run()
     def edges(self):
@@ -118,30 +120,29 @@ class WandB(Base):  # one W&B run per step; lineage = artifact use/log, read bac
     def _init(self, job):
         return self._wandb.init(project=self.c.project, mode=self.c.mode, dir=str(self._run_dir), config=self.cfg,
                                 group=self.group, job_type=job, name=job, reinit=True)
+    def _close(self):
+        if getattr(self, "_r", None): self._r.finish(); self._r = None
     def step(self, name, inputs, outputs):
-        w, off = self._wandb, self.c.mode == "offline"; r = self._init(name)
-        if self.c.mode != "offline": 
-            for i in inputs:
-                r.use_artifact(self.art.get(i) or w.Artifact(i, type="data") if off else f"{i}:latest")
+        self._close(); w, off = self._wandb, self.c.mode == "offline"; r = self._r = self._init(name)
+        if not off:
+            for i in inputs: r.use_artifact(f"{i}:latest")
         for o in outputs:
             a = self.art[o] = w.Artifact(o, type="data")
             with a.new_file(f"{o}.txt") as f: f.write(o)
             r.log_artifact(a)
             if not off: a.wait()
-        r.finish()
-    def metric(self, k, v, step=None): self.ms.append((k, v, step))   # buffered; logged in end() (no run is open between steps)
-    def end(self):
-        r = self._init("metrics")
-        for k, v, st in self.ms: r.log({k: v}, step=st)
-        r.finish()
+    def metric(self, k, v, step=None):
+        if getattr(self, "_r", None) is None: self._r = self._init("metrics")   # metric before any step
+        self._r.log({k: v}, step=step)
+    def end(self): self._close()
     def edges(self):
         out = set()
         try:
-            from wandb.sdk.internal import datastore
+            from src.utils.wandb_reader import scan
             from wandb.proto import wandb_internal_pb2 as pb2
             for f in self._run_dir.rglob("*.wandb"):
-                ds = datastore.DataStore(); ds.open_for_scan(str(f)); step, ins, outs = None, set(), set()
-                while (d := ds.scan_data()) is not None:
+                step, ins, outs = None, set(), set()
+                for d in scan(str(f)):
                     rec = pb2.Record(); rec.ParseFromString(d); k = rec.WhichOneof("record_type")
                     if k == "run" and rec.run.run_group == self.group and rec.run.job_type != "metrics": step = rec.run.job_type
                     elif k == "use_artifact": ins.add(rec.use_artifact.name.split(":")[0])
@@ -151,7 +152,6 @@ class WandB(Base):  # one W&B run per step; lineage = artifact use/log, read bac
         return out
     def tracker_paths(self): return [Path(getattr(self.c, "dir", "wandb"))]
  
-# ---- Added from memory of each tool's API; UNTESTED, check versions. ----
 class Flowcept(Base):
     def start(self, cfg):
         import json
@@ -262,7 +262,7 @@ class Flowcept(Base):
             return [Path(self._run_dir)]
         return [Path(getattr(self.c, "dir", "flowcept_data"))]
         
-class YProv4ML(Base):  # lineage via is_input_to/is_output_to on artifacts; read back from the PROV-JSON it writes
+class YProv4ML(Base):  
     def tracker_paths(self) -> list[Path]:
         return [Path(_cfg_dir(self.c, "provenance_save_dir", "prov"))]
     def start(self, cfg):
@@ -272,10 +272,13 @@ class YProv4ML(Base):  # lineage via is_input_to/is_output_to on artifacts; read
         for a, kw in [(a, dict(is_input_to=f"step_{name}")) for a in inputs] + [(a, dict(is_output_to=f"step_{name}")) for a in outputs]:
             f = Path(self.d) / f"{a}.txt"; f.parent.mkdir(parents=True, exist_ok=True); f.write_text(a)
             self.y.log_artifact(a, str(f), **kw)
+        attrs = self._take_attrs(name)
+        for k, v in (flat_attrs(attrs).items() if attrs else []):
+            self.y.log_param(f"{name}/{k}", v, is_input_to=f"step_{name}")   # unique key per step; stored as str(value) by yProv4ML
     def read_store(self):   # edges from every prov_*.json under the dir (works for several runs/processes); no attrs mapped yet
         self.d = _cfg_dir(self.c, "provenance_save_dir", "prov"); return self.edges(), None
     def metric(self, k, v, step=None): self.y.log_metric(k, v, step=step or 0)
-    def end(self): self.y.end_run(create_graph=True, create_svg=True, crate_ro_crate=bool(getattr(self.c, "export_ro_crate", False)))
+    def end(self): self.y.end_run(create_graph=False, create_svg=False, crate_ro_crate=bool(getattr(self.c, "export_ro_crate", False)))
     def edges(self):
         out = set()
         for f in Path(self.d).rglob("prov_*.json"):
@@ -288,20 +291,58 @@ class YProv4ML(Base):  # lineage via is_input_to/is_output_to on artifacts; read
             out |= {(n(x["prov:entity"]), n(x["prov:activity"])) for x in d.get("used", {}).values()}
             out |= {(n(x["prov:activity"]), n(x["prov:entity"])) for x in d.get("wasGeneratedBy", {}).values()}
         return out
- 
-class ClearML(Base):  # lineage stored as task user-properties (in_<step>/out_<step>) and read back from the Task
+    def _parse(self):
+        out, attrs = set(), {}
+        V = lambda x: x.get("$") if isinstance(x, dict) else x
+        for f in Path(self.d).rglob("prov_*.json"):
+            d = json.load(open(f)); nm, params = {}, {}
+            for sec in ("entity", "activity"):
+                for i, x in d.get(sec, {}).items():
+                    l = V(x.get("prov:label"))
+                    if sec == "entity" and V(x.get("prov:type")) == "provml:HyperParameter":
+                        params[i] = (l, V(x.get("prov:value"))); continue
+                    nm[i] = (l or i.split(":")[-1]).removeprefix("step_") if sec == "activity" else (l or i.split(":")[-1])
+            n = lambda i: nm.get(i, i.split(":")[-1].removeprefix("step_"))
+            out |= {(n(x["prov:entity"]), n(x["prov:activity"])) for x in d.get("used", {}).values() if x["prov:entity"] not in params}
+            out |= {(n(x["prov:activity"]), n(x["prov:entity"])) for x in d.get("wasGeneratedBy", {}).values() if x["prov:entity"] not in params}
+            for k, v in params.values():
+                s, _, key = k.partition("/"); attrs.setdefault(s, {})[key] = v
+        return out, attrs
+    def edges(self): return self._parse()[0]
+    def read_store(self): self.d = _cfg_dir(self.c, "provenance_save_dir", "prov"); return self._parse()
+    
+class ClearML(Base):
     def start(self, cfg):
         out_dir = Path(getattr(self.c, "dir", "clearml_data")).resolve(); out_dir.mkdir(parents=True, exist_ok=True)
         os.environ["CLEARML_CACHE_DIR"] = str(out_dir)
         from clearml import Task
         from omegaconf import OmegaConf
         Task.set_offline(offline_mode=getattr(self, "offline", False))
-        self.t = Task.init(project_name=getattr(self.c, "project", "provbench"), task_name=getattr(self.c, "task_name", "run"))
+        self.t = Task.init(project_name=getattr(self.c, "project", "provbench"), reuse_last_task_id=False, task_name=getattr(self.c, "task_name", "run"))
         self.t.connect(OmegaConf.to_container(cfg, resolve=True), name="cfg")
     def tracker_paths(self) -> list[Path]:
         return [Path(getattr(self.c, "dir", "clearml_data"))]
     def step(self, name, inputs, outputs):
+        a = self._take_attrs(name)
         self.t.set_user_properties(**{f"in_{name}": ",".join(inputs), f"out_{name}": ",".join(outputs)})
+        if a: self.t.update_parameters({f"{name}/{k}": v for k, v in flat_attrs(a).items()})   # NOT set_parameters: it drops user properties offline
+    def read_store(self):   # fresh instance, disk only (offline session folder under self.c.dir)
+        import json, ast
+        def cast(v, t):
+            if t == "int": return int(v)
+            if t == "float": return float(v)
+            if t == "bool": return v == "True"
+            return ast.literal_eval(v) if t.startswith(("list", "dict")) else v
+        edges, attrs = set(), {}
+        for p in Path(self.c.dir).rglob("task.json"):
+            for sec, items in json.load(open(p)).get("hyperparams", {}).items():
+                if sec == "properties":
+                    for k, d in items.items():
+                        if k.startswith("in_"): edges |= {(a, k[3:]) for a in d["value"].split(",") if a}
+                        elif k.startswith("out_"): edges |= {(k[4:], a) for a in d["value"].split(",") if a}
+                elif sec != "cfg":
+                    attrs[sec] = {k: cast(d["value"], d.get("type", "str")) for k, d in items.items()}
+        return edges, attrs
     def metric(self, k, v, step=None):
         self.t.get_logger().report_scalar(title=k, series=k, value=v, iteration=0 if step is None else step)
     def end(self): self.t.flush(wait_for_uploads=True); self.t.close()
@@ -331,15 +372,13 @@ class Aim(Base):
         self._parent = self._repo_parent()
         self.r = Run(repo=self._parent)
         self.run_hash = self.r.hash
-        self._steps = {}
-        self.r["steps"] = self._steps
- 
+        self.r["steps"] = {}
+
     def step(self, name, inputs, outputs):
         entry = {"in": list(inputs), "out": list(outputs)}
         a = self._take_attrs(name)
         if a: entry["attrs"] = a
-        self._steps[name] = entry
-        self.r["steps"] = self._steps
+        self.r["steps", name] = entry          # nested path (tuple key): one write per step
  
     def metric(self, k, v, step=None):
         self.r.track(v, name=k, step=step)
@@ -372,7 +411,6 @@ class Aim(Base):
         d = self._read()
         return ({(i, n) for n, x in d.items() for i in x.get("in", [])} | {(n, o) for n, x in d.items() for o in x.get("out", [])},
                 {n: flat_attrs(x["attrs"]) for n, x in d.items() if "attrs" in x})
- 
  
 class DVCLive(Base):  # dvclive for params/metrics + stages (deps/outs) in dvc.yaml format for lineage
     def tracker_paths(self) -> list[Path]:
@@ -494,9 +532,8 @@ class Neptune(Base):  # neptune 1.x; lineage stored as fields steps/<name>/{inpu
         d = rr["steps"].fetch(); rr.stop()
         return {(i, n) for n, x in d.items() for i in x["inputs"].split(",") if i} | {(n, o) for n, x in d.items() for o in x["outputs"].split(",") if o}
  
- 
-class ZenML(Base):  # builds & runs a real ZenML pipeline (one @step per step) in end(); lineage read from the ZenML store
-    def __init__(self, c):   # env must be set BEFORE zenml is imported (main imports the SDK before start())
+class ZenML(Base): 
+    def __init__(self, c):  
         super().__init__(c)
         import shutil
         self._bench_root = Path(_cfg_dir(c, "zenml_dir", "outputs/zenml_bench")).resolve()
@@ -511,22 +548,22 @@ class ZenML(Base):  # builds & runs a real ZenML pipeline (one @step per step) i
             from zenml.config.global_config import GlobalConfiguration; GlobalConfiguration._global_config = None
         except Exception as e: warnings.warn(f"ZenML [start] failed with {e}")
     def tracker_paths(self): return [getattr(self, "_bench_root", Path(_cfg_dir(self.c, "zenml_dir", "outputs/zenml_bench")))]
-    def step(self, name, inputs, outputs): self.steps.append((name, list(inputs), list(outputs)))
-    def end(self):   # NOTE: pipeline cost lands in end_s, not step_s
+    def step(self, name, inputs, outputs): 
+        self.steps.append((name, list(inputs), list(outputs), self._take_attrs(name)))    
+    def end(self):
         import importlib, sys
         L = ["from typing import Annotated, Tuple", "from zenml import pipeline, step", ""]
-        for k, (name, ins, outs) in enumerate(self.steps):   # ZenML needs real source files: generate a module
+        for k, (name, ins, outs, attrs) in enumerate(self.steps):
             ret = f'Annotated[int, "{outs[0]}"]' if len(outs) == 1 else "Tuple[" + ", ".join(f'Annotated[int, "{o}"]' for o in outs) + "]"
-            L += [f'@step(name="{name}")', f"def s{k}(" + ", ".join(f"i{j}: int" for j in range(len(ins))) + f") -> {ret}:",
-                  "    return " + ("1" if len(outs) == 1 else "(" + ", ".join("1" for _ in outs) + ")"), ""]
-        L += [f'@pipeline(name="{self.run_name}", enable_cache=False)', "def p():", "    v = {}"]
-        for k, (name, ins, outs) in enumerate(self.steps):
+            L += [f'@step(name="{name}", extra={dict(attrs or {})!r})', f"def s{k}(" + ", ".join(f"i{j}: int" for j in range(len(ins))) + f") -> {ret}:",
+                "    return " + ("1" if len(outs) == 1 else "(" + ", ".join("1" for _ in outs) + ")"), ""]
+        L += [f'@pipeline(name="{self.run_name}", enable_cache=False)', "def p():", "    v = {}"]        
+        for k, (name, ins, outs, attrs) in enumerate(self.steps):
             L.append(f"    {', '.join(f'v[{o!r}]' for o in outs)} = s{k}(" + ", ".join(f"v[{i!r}]" for i in ins) + ")")
         gen = Path.cwd() / "zenml_gen"; gen.mkdir(exist_ok=True); (gen / "__init__.py").touch(); (gen / f"{self.run_name}.py").write_text("\n".join(L) + "\n")
         sys.path.insert(0, str(Path.cwd()))
         try: self.run = importlib.import_module(f"zenml_gen.{self.run_name}").p()
         except Exception as e: self.run = None; warnings.warn(f"ZenML [end] failed with {e}")
- 
     def edges(self):
         out = set()
         try:
@@ -590,433 +627,6 @@ class NotImpl(Base):
     """DLProv (wraps code w/ DfAnalyzer, own workflow definition) and ZenML (needs @step/@pipeline-native
     pipeline) can't be hooked via step(); they need a dedicated runner. TODO."""
     def start(self, cfg): raise NotImplementedError(self.c.name + " needs a native runner")
- 
-REG = {"none": NoneT, "mlflow": MLflow, "wandb": WandB, "flowcept": Flowcept, "yprov4ml": YProv4ML,
-       "clearml": ClearML, "aim": Aim, "dvclive": DVCLive, "sacred": Sacred, "neptune": Neptune,
-       "dlprov": DLProv, "zenml": ZenML}
-def make(c, offline=False):
-    """offline=True forces every tool to local-only storage (no network / no remote server)."""
-    if offline:
-        from omegaconf import open_dict
-        with open_dict(c):
-            if c.name in ("wandb", "neptune"): c.mode = "offline"
-            if c.name == "mlflow": c.uri = "file:" + str(Path(str(c.dir)).resolve())
-        import os; os.environ.update(WANDB_MODE="offline", NEPTUNE_MODE="offline", CLEARML_OFFLINE_MODE="1")
-    t = REG[c.name](c); t.offline = offline
-    return t
-
-class JFrogML(Base):  # logs params/metrics via frogml when available; records local step lineage + attrs for offline readback
-    def tracker_paths(self) -> list[Path]:
-        return [Path(_cfg_dir(self.c, "dir", "jfrogml_data"))]
-
-    def _lineage_path(self) -> Path:
-        return Path(_cfg_dir(self.c, "dir", "jfrogml_data")).resolve() / "lineage.json"
-
-    def start(self, cfg):
-        from omegaconf import OmegaConf
-
-        self.run_dir = Path(_cfg_dir(self.c, "dir", "jfrogml_data")).resolve()
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.lineage_path = self.run_dir / "lineage.json"
-        self.steps: dict[str, dict] = {}
-        self.metrics: list[dict] = []
-        self._frogml = None
-
-        cfg_dict = (
-            OmegaConf.to_container(cfg, resolve=True)
-            if ("omegaconf" in type(cfg).__module__ or hasattr(cfg, "keys"))
-            else dict(cfg or {})
-        )
-        self.cfg_dict = cfg_dict
-
-        if getattr(self.c, "url", None):
-            os.environ.setdefault("JF_URL", str(self.c.url))
-        if getattr(self.c, "access_token", None):
-            os.environ.setdefault("JF_ACCESS_TOKEN", str(self.c.access_token))
-
-        if not self.offline and os.environ.get("JF_URL") and os.environ.get("JF_ACCESS_TOKEN"):
-            try:
-                import frogml
-                self._frogml = frogml
-                flat_params = {
-                    str(k): v for k, v in cfg_dict.items()
-                    if isinstance(v, (bool, int, float, str))
-                }
-                if flat_params and hasattr(frogml, "log_param"):
-                    frogml.log_param(flat_params)
-            except Exception as e:
-                warnings.warn(f"JFrogML [start] failed with {e}")
-
-        self._flush_local()
-
-    def step(self, name, inputs, outputs):
-        attrs = self._take_attrs(name)
-        entry = {
-            "inputs": [str(i) for i in inputs],
-            "outputs": [str(o) for o in outputs],
-        }
-        if attrs is not None:
-            entry["attrs"] = attrs
-        self.steps[name] = entry
-        self._flush_local()
-
-    def metric(self, k, v, step=None):
-        entry = {"key": str(k), "value": v, "step": step}
-        self.metrics.append(entry)
-        if self._frogml is not None and hasattr(self._frogml, "log_metric"):
-            try:
-                self._frogml.log_metric({str(k): v})
-            except Exception as e:
-                warnings.warn(f"JFrogML [metric] failed with {e}")
-
-    def _flush_local(self):
-        payload = {
-            "project": getattr(self.c, "project", "provbench"),
-            "model_id": getattr(self.c, "model_id", "provbench_model"),
-            "steps": self.steps,
-            "metrics": self.metrics,
-        }
-        self.lineage_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-
-    def end(self):
-        self._flush_local()
-
-    def _parse_store(self):
-        p = getattr(self, "lineage_path", None) or self._lineage_path()
-        if not Path(p).exists():
-            return set(), {}
-        data = json.loads(Path(p).read_text(encoding="utf-8"))
-        steps = data.get("steps", {})
-        edges, attrs = set(), {}
-        for step_name, io in steps.items():
-            for inp in io.get("inputs", []):
-                edges.add((inp, step_name))
-            for out_art in io.get("outputs", []):
-                edges.add((step_name, out_art))
-            if "attrs" in io:
-                attrs[step_name] = flat_attrs(io["attrs"])
-        return edges, attrs
-
-    def edges(self):
-        edges, _ = self._parse_store()
-        return edges
-
-    def read_store(self):
-        return self._parse_store()
-
-
-class Flyte(Base):  # records task/step data lineage, attrs, and metrics locally; optionally connects to Flyte when online
-    def tracker_paths(self) -> list[Path]:
-        return [Path(_cfg_dir(self.c, "dir", "flyte_data"))]
-
-    def _lineage_path(self) -> Path:
-        return Path(_cfg_dir(self.c, "dir", "flyte_data")).resolve() / "lineage.json"
-
-    def start(self, cfg):
-        from omegaconf import OmegaConf
-
-        self.run_dir = Path(_cfg_dir(self.c, "dir", "flyte_data")).resolve()
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.lineage_path = self.run_dir / "lineage.json"
-        self.steps: list[dict] = []
-        self.metrics: list[dict] = []
-        self._flyte_mod = None
-
-        cfg_dict = (
-            OmegaConf.to_container(cfg, resolve=True)
-            if ("omegaconf" in type(cfg).__module__ or hasattr(cfg, "keys"))
-            else dict(cfg or {})
-        )
-        self.cfg_dict = cfg_dict
-
-        if not self.offline and getattr(self.c, "endpoint", None):
-            try:
-                import flyte
-                if hasattr(flyte, "init"):
-                    flyte.init(
-                        endpoint=str(self.c.endpoint),
-                        project=getattr(self.c, "project", "provbench"),
-                        domain=getattr(self.c, "domain", "development"),
-                    )
-                self._flyte_mod = flyte
-            except Exception as e:
-                warnings.warn(f"Flyte [start] failed with {e}")
-
-        self._flush()
-
-    def step(self, name, inputs, outputs):
-        attrs = self._take_attrs(name)
-        rec = {
-            "step": str(name),
-            "inputs": [str(i) for i in inputs],
-            "outputs": [str(o) for o in outputs],
-        }
-        if attrs is not None:
-            rec["attrs"] = attrs
-        self.steps.append(rec)
-        self._flush()
-
-    def metric(self, k, v, step=None):
-        self.metrics.append({"key": str(k), "value": v, "step": step})
-
-    def _flush(self):
-        payload = {
-            "project": getattr(self.c, "project", "provbench"),
-            "domain": getattr(self.c, "domain", "development"),
-            "steps": self.steps,
-            "metrics": self.metrics,
-        }
-        self.lineage_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-
-    def end(self):
-        self._flush()
-
-    def _parse_store(self):
-        p = getattr(self, "lineage_path", None) or self._lineage_path()
-        if not Path(p).exists():
-            return set(), {}
-        data = json.loads(Path(p).read_text(encoding="utf-8"))
-        edges, attrs = set(), {}
-        for item in data.get("steps", []):
-            step_name = item.get("step")
-            if not step_name:
-                continue
-            for inp in item.get("inputs", []):
-                edges.add((inp, step_name))
-            for out_art in item.get("outputs", []):
-                edges.add((step_name, out_art))
-            if "attrs" in item:
-                attrs[step_name] = flat_attrs(item["attrs"])
-        return edges, attrs
-
-    def edges(self):
-        edges, _ = self._parse_store()
-        return edges
-
-    def read_store(self):
-        return self._parse_store()
-
-
-class Pachyderm(Base):  # records step data lineage/commits/attrs locally; connects to python_pachyderm when online
-    def tracker_paths(self) -> list[Path]:
-        return [Path(_cfg_dir(self.c, "dir", "pachyderm_data"))]
-
-    def _lineage_path(self) -> Path:
-        return Path(_cfg_dir(self.c, "dir", "pachyderm_data")).resolve() / "lineage.json"
-
-    def start(self, cfg):
-        from omegaconf import OmegaConf
-
-        self.run_dir = Path(_cfg_dir(self.c, "dir", "pachyderm_data")).resolve()
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.lineage_path = self.run_dir / "lineage.json"
-        self.steps: list[dict] = []
-        self.metrics: list[dict] = []
-        self._client = None
-
-        cfg_dict = (
-            OmegaConf.to_container(cfg, resolve=True)
-            if ("omegaconf" in type(cfg).__module__ or hasattr(cfg, "keys"))
-            else dict(cfg or {})
-        )
-        self.cfg_dict = cfg_dict
-
-        if not self.offline and getattr(self.c, "host", None):
-            try:
-                import python_pachyderm
-
-                self._client = python_pachyderm.Client(
-                    host=str(self.c.host),
-                    port=int(getattr(self.c, "port", 30650)),
-                )
-                repo_name = str(getattr(self.c, "repo", "provbench"))
-                try:
-                    self._client.create_repo(repo_name)
-                except Exception:
-                    pass
-            except Exception as e:
-                warnings.warn(f"Pachyderm [start] failed with {e}")
-
-        self._flush()
-
-    def step(self, name, inputs, outputs):
-        attrs = self._take_attrs(name)
-        in_list = [str(i) for i in inputs]
-        out_list = [str(o) for o in outputs]
-        rec = {"step": str(name), "inputs": in_list, "outputs": out_list}
-        if attrs is not None:
-            rec["attrs"] = attrs
-        self.steps.append(rec)
-
-        if self._client is not None:
-            repo_name = str(getattr(self.c, "repo", "provbench"))
-            branch = str(getattr(self.c, "branch", "master"))
-            try:
-                with self._client.commit(repo_name, branch) as commit:
-                    payload = json.dumps(rec).encode("utf-8")
-                    self._client.put_file_bytes(commit, f"/{name}.json", payload)
-            except Exception as e:
-                warnings.warn(f"Pachyderm [step] failed with {e}")
-
-        self._flush()
-
-    def metric(self, k, v, step=None):
-        self.metrics.append({"key": str(k), "value": v, "step": step})
-
-    def _flush(self):
-        payload = {
-            "repo": getattr(self.c, "repo", "provbench"),
-            "branch": getattr(self.c, "branch", "master"),
-            "steps": self.steps,
-            "metrics": self.metrics,
-        }
-        self.lineage_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-
-    def end(self):
-        self._flush()
-        if self._client is not None and hasattr(self._client, "close"):
-            try:
-                self._client.close()
-            except Exception as e:
-                warnings.warn(f"Pachyderm [end] failed with {e}")
-
-    def _parse_store(self):
-        p = getattr(self, "lineage_path", None) or self._lineage_path()
-        if not Path(p).exists():
-            return set(), {}
-        data = json.loads(Path(p).read_text(encoding="utf-8"))
-        edges, attrs = set(), {}
-        for item in data.get("steps", []):
-            step_name = item.get("step")
-            if not step_name:
-                continue
-            for inp in item.get("inputs", []):
-                edges.add((inp, step_name))
-            for out_art in item.get("outputs", []):
-                edges.add((step_name, out_art))
-            if "attrs" in item:
-                attrs[step_name] = flat_attrs(item["attrs"])
-        return edges, attrs
-
-    def edges(self):
-        edges, _ = self._parse_store()
-        return edges
-
-    def read_store(self):
-        return self._parse_store()
-
-
-class Polyaxon(Base):  # uses polyaxon.tracking when configured/online; persists local step lineage + attrs for offline readback
-    def tracker_paths(self) -> list[Path]:
-        return [Path(_cfg_dir(self.c, "dir", "polyaxon_data"))]
-
-    def _lineage_path(self) -> Path:
-        return Path(_cfg_dir(self.c, "dir", "polyaxon_data")).resolve() / "lineage.json"
-
-    def start(self, cfg):
-        from omegaconf import OmegaConf
-
-        self.run_dir = Path(_cfg_dir(self.c, "dir", "polyaxon_data")).resolve()
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.lineage_path = self.run_dir / "lineage.json"
-        self.steps: list[dict] = []
-        self.metrics: list[dict] = []
-        self._tracking = None
-
-        cfg_dict = (
-            OmegaConf.to_container(cfg, resolve=True)
-            if ("omegaconf" in type(cfg).__module__ or hasattr(cfg, "keys"))
-            else dict(cfg or {})
-        )
-        self.cfg_dict = cfg_dict
-
-        if getattr(self.c, "host", None):
-            os.environ.setdefault("POLYAXON_HOST", str(self.c.host))
-
-        if not self.offline and (getattr(self.c, "host", None) or os.environ.get("POLYAXON_HOST")):
-            try:
-                from polyaxon import tracking
-
-                tracking.init(
-                    project=getattr(self.c, "project", None),
-                    is_new=True,
-                )
-                flat_inputs = {
-                    str(k): v for k, v in cfg_dict.items()
-                    if isinstance(v, (bool, int, float, str))
-                }
-                if flat_inputs and hasattr(tracking, "log_inputs"):
-                    tracking.log_inputs(flat_inputs)
-                self._tracking = tracking
-            except Exception as e:
-                warnings.warn(f"Polyaxon [start] failed with {e}")
-
-        self._flush()
-
-    def step(self, name, inputs, outputs):
-        attrs = self._take_attrs(name)
-        in_list = [str(i) for i in inputs]
-        out_list = [str(o) for o in outputs]
-        rec = {"step": str(name), "inputs": in_list, "outputs": out_list}
-        if attrs is not None:
-            rec["attrs"] = attrs
-        self.steps.append(rec)
-        self._flush()
-
-    def metric(self, k, v, step=None):
-        entry = {"key": str(k), "value": v, "step": step}
-        self.metrics.append(entry)
-        if self._tracking is not None and hasattr(self._tracking, "log_metrics"):
-            try:
-                payload = {str(k): v}
-                if step is not None:
-                    self._tracking.log_metrics(payload, step=step)
-                else:
-                    self._tracking.log_metrics(payload)
-            except Exception as e:
-                warnings.warn(f"Polyaxon [metric] failed with {e}")
-
-    def _flush(self):
-        payload = {
-            "project": getattr(self.c, "project", "provbench"),
-            "steps": self.steps,
-            "metrics": self.metrics,
-        }
-        self.lineage_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-
-    def end(self):
-        self._flush()
-        if self._tracking is not None and hasattr(self._tracking, "end"):
-            try:
-                self._tracking.end()
-            except Exception as e:
-                warnings.warn(f"Polyaxon [end] failed with {e}")
-
-    def _parse_store(self):
-        p = getattr(self, "lineage_path", None) or self._lineage_path()
-        if not Path(p).exists():
-            return set(), {}
-        data = json.loads(Path(p).read_text(encoding="utf-8"))
-        edges, attrs = set(), {}
-        for item in data.get("steps", []):
-            step_name = item.get("step")
-            if not step_name:
-                continue
-            for inp in item.get("inputs", []):
-                edges.add((inp, step_name))
-            for out_art in item.get("outputs", []):
-                edges.add((step_name, out_art))
-            if "attrs" in item:
-                attrs[step_name] = flat_attrs(item["attrs"])
-        return edges, attrs
-
-    def edges(self):
-        edges, _ = self._parse_store()
-        return edges
-
-    def read_store(self):
-        return self._parse_store()
-
 
 class ChapmanFineGrained(Base):  # records fine-grained step data provenance + attrs locally for offline capture and readback
     def tracker_paths(self) -> list[Path]:
@@ -1096,11 +706,10 @@ class ChapmanFineGrained(Base):  # records fine-grained step data provenance + a
     def read_store(self):
         return self._parse_store()
 
-
 REG = {"none": NoneT, "mlflow": MLflow, "wandb": WandB, "flowcept": Flowcept, "yprov4ml": YProv4ML,
        "clearml": ClearML, "aim": Aim, "dvclive": DVCLive, "sacred": Sacred, "neptune": Neptune,
-       "dlprov": DLProv, "zenml": ZenML, "jfrogml": JFrogML, "flyte": Flyte, "pachyderm": Pachyderm, 
-       "polyaxon": Polyaxon,"chapman": ChapmanFineGrained}
+       "dlprov": DLProv, "zenml": ZenML, "chapman": ChapmanFineGrained}
+
 def make(c, offline=False):
     """offline=True forces every tool to local-only storage (no network / no remote server)."""
     if offline:
@@ -1128,10 +737,6 @@ CAPS = {
     "dlprov":   dict(streams_online=True,      w3c_prov=True,      ro_crate=False, openlineage=False),  # DfAnalyzer REST; PROV export script
     "sacred":   dict(streams_online=True,      w3c_prov=False,     ro_crate=False, openlineage=False),  # e.g. MongoObserver
     "zenml":    dict(streams_online=True,      w3c_prov=False,     ro_crate=False, openlineage=False),  # ZenML server
-    "jfrogml": dict(streams_online=True, w3c_prov=False, ro_crate=False, openlineage=False),
-    "flyte": dict(streams_online=True, w3c_prov=False, ro_crate=False, openlineage=False),
-    "pachyderm": dict(streams_online=True, w3c_prov=False, ro_crate=False, openlineage=False),
-    "polyaxon": dict(streams_online=True, w3c_prov=False, ro_crate=False, openlineage=False),
     "chapman": dict(streams_online=False, w3c_prov=False, ro_crate=False, openlineage=False),
 }
 

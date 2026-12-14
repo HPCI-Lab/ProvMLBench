@@ -6,24 +6,30 @@ import matplotlib.pyplot as plt
 SWEEP = ["n_steps", "fanin", "size", "metric_every", "work_ms"]
 T = ["wall_s", "import_s", "start_s", "step_s", "end_s", "storage_b"]
 
-def load(root="."):
-    """results_done/ is the source of truth (survives clear.sh); falls back to multirun/outputs."""
+def load(root=".", pattern="results_cifar100/**/results.json"):
+    """results_done/ is the source of truth (survives clear.sh); falls back to multirun/outputs.
+    Repeated runs are aggregated per (params, tracker): mean in <col>, sample std in <col>_std (0 for a single run), count in n_runs.
+    Deltas vs `none` (d_*) are computed per run against the mean `none` of the same params, so their std is meaningful too.
+    For repeats use e.g. pattern="baseline_runs/**/results.json"."""
     # fs = glob.glob(f"{root}/results_done/*.json") or \
     #      glob.glob(f"{root}/multirun/**/results.json", recursive=True) + glob.glob(f"{root}/outputs/**/results.json", recursive=True)
-    fs = glob.glob(f"{root}/results_cifar100/**/results.json")
-    if not fs: raise SystemExit("no results found (results_done/, multirun/, outputs/)")
+    fs = glob.glob(f"{root}/{pattern}", recursive=True)
+    if not fs: raise SystemExit(f"no results found ({pattern})")
     df = pd.DataFrame([json.load(open(f)) for f in fs])
     for s in SWEEP:
         if f"p_{s}" in df: df[f"p_{s}"] = pd.to_numeric(df[f"p_{s}"], errors="coerce")
     P = ["pipeline", "offline"] + [c for c in df if c.startswith("p_")]
     df[P] = df[P].fillna(-1)
-    num = [c for c in df if df[c].dtype.kind in "fi" and c not in P]
-    df = df.groupby(P + ["tracker"], as_index=False)[num].mean()           # average repeated runs
-    base = df[df.tracker == "none"].set_index(P)[[m for m in T if m in df]].add_prefix("none_")
+    cold = [c for c in ("import_s", "start_s", "end_s") if c in df]
+    if cold: df["cold_s"] = df[cold].sum(axis=1)                              # per-run cold-start + finalise cost
+    base = df[df.tracker == "none"].groupby(P)[[m for m in T if m in df]].mean().add_prefix("none_")
     df = df.join(base, on=P)
     for m in T:
-        if m in df: df["d_" + m] = df[m] - df["none_" + m]                 # delta vs `none`, same params
-    return df, P
+        if m in df: df["d_" + m] = df[m] - df["none_" + m]                    # per-run delta vs mean `none`, same params
+    num = [c for c in df if df[c].dtype.kind in "fi" and c not in P]
+    g = df.groupby(P + ["tracker"])
+    out = g[num].mean().join(g[num].std().fillna(0.0).add_suffix("_std")).join(g.size().rename("n_runs")).reset_index()
+    return out, P
 
 TRACKERS = None
 def colors(df):

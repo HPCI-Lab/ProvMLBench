@@ -38,3 +38,4 @@ mlflow2prov_out
 .venv
 
 cifar100_analysis_out
+baseline_runs

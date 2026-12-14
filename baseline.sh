@@ -5,7 +5,7 @@
 # RESUME=true (default): the seed is part of the config hash, so each repeat is its own resumable run
 # (finished tracker/seed pairs in results_done/ are skipped; an interrupted repeat continues where it stopped).
 set -e
-T=${TRACKERS:-none,mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred,jfrogml,pachyderm,flyte,polyaxon,chapman}
+T=${TRACKERS:-none,chapman,mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred}
 N=${REPEATS:-5}
 for ((i = 0; i < N; i++)); do
   echo "=== baseline repeat $((i + 1))/$N (seed=$i) ==="

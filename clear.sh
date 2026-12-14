@@ -14,7 +14,6 @@ rm -rf sacred_runs
 rm -rf dvc.yaml
 rm -rf .zenml_gen
 rm -rf zenml_gen
-rm -rf sacred_runs
 rm -rf .dvcignore
 rm -rf .dvc
 rm -rf mlflow2prov

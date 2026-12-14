@@ -3,7 +3,7 @@
 # Runs the capture-fidelity probes (src/fidelity.py) one tracker at a time, so a failing tracker does not stop the others.
 # RESUME=true (default): skips trackers that already have $OUT/<tracker>.json (RESUME=false or delete the file to rerun).
 # FID_KEEP=1 keeps each tracker's temp store dirs for inspection. Run from the project root.
-T=${TRACKERS:-aim,mlflow,flowcept,sacred,dvclive,jfrogml,flyte,pachyderm,polyaxon,yprov4ml,clearml,neptune,wandb,zenml}
+T=${TRACKERS:-aim,mlflow,flowcept,sacred,dvclive,yprov4ml,clearml,neptune,wandb,zenml}
 O=${OUT:-results_fidelity}
 mkdir -p "$O"; failed=()
 for t in ${T//,/ }; do

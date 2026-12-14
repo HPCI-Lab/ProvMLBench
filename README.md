@@ -9,13 +9,22 @@ Requires Python 3.11 (the paper used 3.11.14) and `git`.
 ```bash
 ./setup.sh                 # creates .venv, installs requirements.txt + requirements-extras.txt
 ./setup.sh --m2p           # also MLflow2PROV in its own .m2p venv (needs mlflow<=2.5.0, so it cannot share .venv)
+./setup.sh --pachyderm     # also .venv-pachyderm for the Pachyderm tracker (see below)
 ./setup.sh --dlprov        # also the DLProv client (needs a running DLProv server, see "DLProv")
 source .venv/bin/activate  # all commands below assume the venv is active
 ```
 Use another interpreter with `PYTHON=/path/to/python3.11 ./setup.sh`. Package versions are pinned to Table 1 of the paper where the pip name is unambiguous (`requirements.txt`). ZenML 0.99 needs `sqlmodel==0.0.38`, `pydantic<=2.12.5`, `alembic<=1.15.2`; newer versions break its local DB creation. If another tool conflicts with these pins, run ZenML in its own venv.
 
+### Pachyderm needs its own venv
+`python-pachyderm` pins `protobuf<4`, while wandb needs `protobuf>=5` and Flyte `>=6.30`, so it cannot live in `.venv`. `./setup.sh --pachyderm` creates `.venv-pachyderm` with only what that tracker needs. Run the Pachyderm tracker with that interpreter via the `PY` variable, for example:
+```bash
+PY=.venv-pachyderm/bin/python TRACKERS=none,pachyderm ./baseline.sh pipeline.n_steps=100 pipeline.fanin=1 pipeline.work_ms=5 pipeline.size=1000 pipeline.metric_every=5
+PY=.venv-pachyderm/bin/python TRACKERS=none,pachyderm ./bench.sh      # same for fidelity.sh, cifar100.sh, compliance.sh
+```
+Runs of both environments land in the same `results_done/`, so analysis scripts need no changes. Run all other trackers with the main venv (`TRACKERS` without `pachyderm`). Include `none` in the Pachyderm run too (or accept the main-venv baseline): the baseline then also measures that environment, which keeps its deltas fair.
+
 ## Reproducing the paper
-All experiments run **offline** (`OFFLINE=true`, the default of every script) so that cloud-first tools are measured locally. Every script accepts `TRACKERS=a,b,...` (default: all trackers of the paper, `none` first), `OFFLINE=true|false` and `RESUME=true|false`, and **resumes by default**: each finished run is stored in `results_done/` under a hash of its full configuration and skipped on rerun (`RESUME=false` or delete the folder to force). `clear.sh` wipes every tool's local store before each job, so runs never see each other's state.
+All experiments run **offline** (`OFFLINE=true`, the default of every script) so that cloud-first tools are measured locally. Every script accepts `TRACKERS=a,b,...` (default: all trackers of the paper, `none` first; run `pachyderm` separately, see above), `PY=<interpreter>`, `OFFLINE=true|false` and `RESUME=true|false`, and **resumes by default**: each finished run is stored in `results_done/` under a hash of its full configuration and skipped on rerun (`RESUME=false` or delete the folder to force). `clear.sh` wipes every tool's local store before each job, so runs never see each other's state.
 
 | Paper | What | Command | Raw output |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 defaults:
   - tracker: yprov4ml #[none, mlflow, wandb, clearml, aim, dvclive, neptune, flowcept, dlprov, zenml, yprov4ml, sacred]
-  - pipeline: cifar100   # mnist | synthetic | your own (conf/pipeline/*.yaml)
+  - pipeline: mnist   # mnist | synthetic | your own (conf/pipeline/*.yaml)
   - _self_
 clear: true             # run clear_script before every job
 clear_script: clear.sh

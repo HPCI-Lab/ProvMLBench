@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: ./setup.sh [--m2p] [--dlprov]
+# usage: ./setup.sh [--m2p] [--dlprov] [--pachyderm]
 #  main env  -> .venv (Python 3.11, plain `venv` + pip; needs `python3.11` on PATH)
 #  --m2p     -> MLflow2PROV in its own .m2p venv (needs mlflow<=2.5.0, incompatible with the main env's MLflow 3.x)
 #  --dlprov  -> DLProv client (dfa-lib-python, installed --no-deps: its metadata pulls a broken dependency)

@@ -5,7 +5,7 @@ from .common import load
 from . import overview, sweeps, cpu_plot, fanin
 
 ap = argparse.ArgumentParser(); ap.add_argument("--offline", default="all"); ap.add_argument("--out", default="plots")
-a = ap.parse_args(); df, P = load()
+a = ap.parse_args(); df, P = load(pattern="results_done/*.json")
 vals = sorted(df.offline.unique()) if a.offline == "all" else [a.offline.lower() == "true"]
 for v in vals:
     d = df[df.offline.astype(str).str.lower() == str(v).lower()]

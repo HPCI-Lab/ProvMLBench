@@ -4,7 +4,7 @@
 # `none` should stay in TRACKERS (baseline for deltas).
 set -e
 
-DEFAULT_TRACKERS="none,chapman,mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred,jfrogml,pachyderm,flyte,polyaxon"
+DEFAULT_TRACKERS="none,chapman,mlflow,wandb,clearml,aim,dvclive,neptune,flowcept,zenml,yprov4ml,sacred"
 T="${TRACKERS:-$DEFAULT_TRACKERS}"
 OFFLINE_VAL="${OFFLINE:-true}"
 RESUME_VAL="${RESUME:-true}"
