@@ -24,6 +24,3 @@ sqlmodel==0.0.38
 pydantic<=2.12.5
 alembic<=1.15.2
 sqlalchemy_utils
-frogml==1.1.4
-flyte==2.17.0
-polyaxon==2.22.0
